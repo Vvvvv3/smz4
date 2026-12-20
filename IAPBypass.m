@@ -2,6 +2,7 @@
 #import <StoreKit/StoreKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <stdarg.h>
 
 static NSHashTable *gObservers;
 static NSMutableSet *gProducts;
@@ -221,8 +222,9 @@ static void fakeRestore(SKPaymentQueue *queue) {
 }
 @end
 
-// ===== SKProduct getter 伪造 =====
+// ===== SKProduct 伪造 =====
 @interface SKProduct (IAPBypass)
+- (NSDictionary *)bp_fakeInfo;
 - (NSString *)bp_productIdentifier;
 - (NSString *)bp_localizedTitle;
 - (NSString *)bp_localizedDescription;
@@ -231,7 +233,9 @@ static void fakeRestore(SKPaymentQueue *queue) {
 @end
 
 @implementation SKProduct (IAPBypass)
-- (NSDictionary *)bp_fakeInfo { return objc_getAssociatedObject(self, &kFakeProductInfoKey); }
+- (NSDictionary *)bp_fakeInfo {
+    return objc_getAssociatedObject(self, &kFakeProductInfoKey);
+}
 - (NSString *)bp_productIdentifier {
     NSString *v = self.bp_fakeInfo[@"productIdentifier"];
     return v ?: [self bp_productIdentifier];
@@ -254,7 +258,7 @@ static void fakeRestore(SKPaymentQueue *queue) {
 }
 @end
 
-// ===== SKProductsResponse getter 伪造 =====
+// ===== SKProductsResponse 伪造 =====
 @interface SKProductsResponse (IAPBypass)
 - (NSArray<SKProduct *> *)bp_products;
 - (NSArray<NSString *> *)bp_invalidProductIdentifiers;
@@ -273,14 +277,14 @@ static void fakeRestore(SKPaymentQueue *queue) {
 
 // ===== SKProductsRequest 拦截 =====
 @interface SKProductsRequest (IAPBypass)
-- (instancetype)bp_initWithProductIdentifiers:(NSSet<NSString *> *)productIdentifiers;
+- (instancetype)initWithBpProductIdentifiers:(NSSet<NSString *> *)productIdentifiers;
 - (void)bp_start;
 @end
 
 @implementation SKProductsRequest (IAPBypass)
 
-- (instancetype)bp_initWithProductIdentifiers:(NSSet<NSString *> *)productIdentifiers {
-    self = [self bp_initWithProductIdentifiers:productIdentifiers];
+- (instancetype)initWithBpProductIdentifiers:(NSSet<NSString *> *)productIdentifiers {
+    self = [self initWithBpProductIdentifiers:productIdentifiers];
     if (self) {
         objc_setAssociatedObject(self, &kProductIDsKey, productIdentifiers, OBJC_ASSOCIATION_COPY_NONATOMIC);
     }
@@ -319,7 +323,7 @@ static void fakeRestore(SKPaymentQueue *queue) {
 
 @end
 
-// ===== 网络请求日志（诊断用，不拦截） =====
+// ===== 网络日志（诊断） =====
 @interface NSURLSession (IAPNetLog)
 - (NSURLSessionDataTask *)bp_dataTaskWithRequest:(NSURLRequest *)request
                                completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler;
@@ -367,10 +371,13 @@ static void setupSwizzles(void) {
     exchangeInstance(queueCls, @selector(addTransactionObserver:), @selector(bp_addTransactionObserver:));
     exchangeInstance(queueCls, @selector(removeTransactionObserver:), @selector(bp_removeTransactionObserver:));
     exchangeInstance(queueCls, @selector(restoreCompletedTransactions), @selector(bp_restoreCompletedTransactions));
-    if (class_getInstanceMethod(queueCls, @selector(restoreCompletedTransactionsWithApplicationUsername:))) {
-        exchangeInstance(queueCls, @selector(restoreCompletedTransactionsWithApplicationUsername:),
+
+    SEL restoreUserSel = NSSelectorFromString(@"restoreCompletedTransactionsWithApplicationUsername:");
+    if (class_getInstanceMethod(queueCls, restoreUserSel)) {
+        exchangeInstance(queueCls, restoreUserSel,
                          @selector(bp_restoreCompletedTransactionsWithApplicationUsername:));
     }
+
     exchangeInstance(queueCls, @selector(finishTransaction:), @selector(bp_finishTransaction:));
     exchangeInstance(queueCls, @selector(transactions), @selector(bp_transactions));
     exchangeClass(queueCls, @selector(canMakePayments), @selector(bp_canMakePayments));
@@ -380,8 +387,10 @@ static void setupSwizzles(void) {
     exchangeInstance(txCls, @selector(transactionIdentifier), @selector(bp_transactionIdentifier));
     exchangeInstance(txCls, @selector(transactionDate), @selector(bp_transactionDate));
     exchangeInstance(txCls, @selector(error), @selector(bp_error));
-    if (class_getInstanceMethod(txCls, @selector(transactionReceipt))) {
-        exchangeInstance(txCls, @selector(transactionReceipt), @selector(bp_transactionReceipt));
+
+    SEL receiptSel = NSSelectorFromString(@"transactionReceipt");
+    if (class_getInstanceMethod(txCls, receiptSel)) {
+        exchangeInstance(txCls, receiptSel, @selector(bp_transactionReceipt));
     }
 
     if (prodCls) {
@@ -396,14 +405,16 @@ static void setupSwizzles(void) {
         exchangeInstance(respCls, @selector(invalidProductIdentifiers), @selector(bp_invalidProductIdentifiers));
     }
     if (reqCls) {
-        exchangeInstance(reqCls, @selector(initWithProductIdentifiers:), @selector(bp_initWithProductIdentifiers:));
+        exchangeInstance(reqCls, @selector(initWithProductIdentifiers:),
+                         @selector(initWithBpProductIdentifiers:));
         exchangeInstance(reqCls, @selector(start), @selector(bp_start));
     }
 
     Class sessionCls = [NSURLSession class];
     exchangeInstance(sessionCls, @selector(dataTaskWithRequest:completionHandler:),
                      @selector(bp_dataTaskWithRequest:completionHandler:));
-    exchangeInstance(sessionCls, @selector(dataTaskWithRequest:), @selector(bp_dataTaskWithRequest:));
+    exchangeInstance(sessionCls, @selector(dataTaskWithRequest:),
+                     @selector(bp_dataTaskWithRequest:));
 
     bp_log(@"swizzles installed");
 }
