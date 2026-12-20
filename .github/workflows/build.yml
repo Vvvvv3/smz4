@@ -1,0 +1,29 @@
+ name: Build IAPBypass
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dylib
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos clang \
+            -arch arm64 \
+            -miphoneos-version-min=14.0 \
+            -isysroot "$SDK" \
+            -dynamiclib -fobjc-arc -O2 \
+            -framework Foundation -framework StoreKit \
+            -o IAPBypass.dylib IAPBypass.m
+          file IAPBypass.dylib
+          ls -lh IAPBypass.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IAPBypass-dylib
+          path: IAPBypass.dylib
