@@ -1,16 +1,14 @@
- name: Build IAPBypass
-
+name: BuildIAPBypass
 on:
   push:
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build dylib
+      - name: Compile dylib
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           xcrun --sdk iphoneos clang \
